@@ -40,9 +40,9 @@ async def lifespan(app: FastAPI):
         logger.info("Pre-warming Sentence Transformer embedding model...")
         get_scoring_service()
 
-        logger.info("✅ All ML & NLP models pre-warmed successfully. Ready to accept requests.")
+        logger.info("All ML & NLP models pre-warmed successfully. Ready to accept requests.")
     except Exception as exc:
-        logger.error(f"⚠️ Warning: Model pre-warming encountered an issue: {exc}")
+        logger.error(f"Warning: Model pre-warming encountered an issue: {exc}")
         logger.info("The service will attempt on-demand lazy loading upon first request.")
 
     yield

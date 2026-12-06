@@ -67,24 +67,32 @@ async def analyze_resume(
                 detail=f"Failed to generate embeddings for semantic comparison: {str(emb_err)}",
             )
 
-        # 4. Compute Cosine Similarity (ATS Match Score: 0.0 - 100.0%)
+        # 4. Compute Cosine Similarity (Semantic Match Score: 0.0 - 100.0%)
         match_score = scoring_service.calculate_similarity(
             resume_emb=resume_embedding,
             jd_emb=jd_embedding,
         )
 
-        # 5. Identify missing skills required by the JD
+        # 5. Compute Hybrid ATS Score (60% Semantic Similarity + 40% JD Skill Coverage)
+        ats_score = scoring_service.calculate_ats_score(
+            match_score=match_score,
+            resume_skills=resume_skills,
+            jd_skills=jd_skills,
+        )
+
+        # 6. Identify missing skills required by the JD
         missing_skills = scoring_service.identify_missing_skills(
             resume_skills=resume_skills,
             jd_skills=jd_skills,
         )
 
         logger.info(
-            f"Analysis complete. Match Score: {match_score}%, Missing Skills Count: {len(missing_skills)}"
+            f"Analysis complete. Semantic Match: {match_score}%, ATS Score: {ats_score}%, Missing Skills Count: {len(missing_skills)}"
         )
 
         return AnalyzeResponse(
             match_score=match_score,
+            ats_score=ats_score,
             extracted_entities=resume_entities,
             missing_skills=missing_skills,
             jd_skills=jd_skills,

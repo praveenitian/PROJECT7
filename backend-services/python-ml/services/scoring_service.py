@@ -12,6 +12,8 @@ import numpy as np
 from sklearn.metrics.pairwise import cosine_similarity
 from sentence_transformers import SentenceTransformer
 
+from services.nlp_service import normalize_skill
+
 logger = logging.getLogger("scoring_service")
 
 
@@ -74,31 +76,47 @@ class ScoringService:
         percentage_score = round(clamped_score * 100.0, 2)
         return percentage_score
 
+    def calculate_ats_score(
+        self,
+        match_score: float,
+        resume_skills: List[str],
+        jd_skills: List[str],
+    ) -> float:
+        """Computes a hybrid ATS score combining semantic similarity (60%) and JD skill coverage (40%)."""
+        canonical_jd = sorted({normalize_skill(s) for s in jd_skills if s and s.strip()})
+        if not canonical_jd:
+            return round(max(0.0, min(100.0, match_score)), 2)
+
+        canonical_resume_lower = {
+            normalize_skill(s).lower() for s in resume_skills if s and s.strip()
+        }
+        matched_jd_skills = [
+            s for s in canonical_jd if s.lower() in canonical_resume_lower
+        ]
+        skill_match_pct = (len(matched_jd_skills) / len(canonical_jd)) * 100.0
+
+        ats_score = (0.6 * match_score) + (0.4 * skill_match_pct)
+        return round(max(0.0, min(100.0, ats_score)), 2)
+
     def identify_missing_skills(
         self,
         resume_skills: List[str],
         jd_skills: List[str],
     ) -> List[str]:
-        """Compares extracted resume skills against JD requirements to find missing skills.
+        """Compares canonical resume skills against canonical JD requirements to find missing skills."""
+        resume_skills_lower = {
+            normalize_skill(s).lower() for s in resume_skills if s and s.strip()
+        }
 
-        Args:
-            resume_skills: List of skills detected in candidate resume.
-            jd_skills: List of skills extracted from Job Description.
-
-        Returns:
-            List[str]: Skills present in JD but absent from the candidate's resume.
-        """
-        # Create normalized lowercase lookup set for resume skills
-        resume_skills_lower = {s.strip().lower() for s in resume_skills if s}
-
-        missing: List[str] = []
+        missing_set = set()
         for skill in jd_skills:
-            clean_skill = skill.strip()
-            if clean_skill and clean_skill.lower() not in resume_skills_lower:
-                missing.append(clean_skill)
+            if not skill or not skill.strip():
+                continue
+            canonical = normalize_skill(skill)
+            if canonical.lower() not in resume_skills_lower:
+                missing_set.add(canonical)
 
-        # Return unique sorted missing skills preserving original casing
-        return sorted(list(dict.fromkeys(missing)))
+        return sorted(list(missing_set))
 
 
 # Singleton instance accessor

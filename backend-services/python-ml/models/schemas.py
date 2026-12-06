@@ -57,7 +57,13 @@ class AnalyzeResponse(BaseModel):
         ...,
         ge=0.0,
         le=100.0,
-        description="Semantic similarity ATS match score between 0.0 and 100.0%",
+        description="Pure Sentence Transformer cosine similarity score between 0.0 and 100.0%",
+    )
+    ats_score: float = Field(
+        ...,
+        ge=0.0,
+        le=100.0,
+        description="Hybrid ATS score combining semantic similarity (60%) and JD skill coverage (40%)",
     )
     extracted_entities: Dict[str, Any] = Field(
         ...,

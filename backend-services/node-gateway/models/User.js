@@ -22,6 +22,22 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Please provide a password hash'],
     },
+    isVerified: {
+      type: Boolean,
+      default: false,
+    },
+    otpHash: {
+      type: String,
+      default: null,
+    },
+    otpExpires: {
+      type: Date,
+      default: null,
+    },
+    otpLastSentAt: {
+      type: Date,
+      default: null,
+    },
     createdAt: {
       type: Date,
       default: Date.now,
@@ -36,6 +52,9 @@ const userSchema = new mongoose.Schema(
 userSchema.methods.toJSON = function () {
   const userObject = this.toObject();
   delete userObject.passwordHash;
+  delete userObject.otpHash;
+  delete userObject.otpExpires;
+  delete userObject.otpLastSentAt;
   return userObject;
 };
 

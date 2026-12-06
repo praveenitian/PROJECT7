@@ -35,12 +35,40 @@ DEFAULT_SKILL_TAXONOMY: List[str] = [
     # AI, ML & Data Science
     "Machine Learning", "Deep Learning", "NLP", "Natural Language Processing",
     "Computer Vision", "PyTorch", "TensorFlow", "Keras", "Scikit-learn", "Pandas",
-    "NumPy", "spaCy", "HuggingFace", "Transformers", "LLMs", "Generative AI", "GenAI",
+    "NumPy", "spaCy", "HuggingFace", "Transformers", "LLMs", "LLM", "Generative AI", "GenAI", "Gen-AI",
     "LangChain", "RAG", "OpenCV", "Data Analysis", "Power BI", "Tableau",
     # Tools, Testing & Methodologies
     "Git", "GitHub", "GitLab", "Jira", "Agile", "Scrum", "System Design",
     "Unit Testing", "Jest", "PyTest", "Postman", "Swagger", "Kafka", "RabbitMQ",
 ]
+
+# Canonical alias mapping to eliminate synonym duplicates and false-positive gaps
+SKILL_ALIASES: Dict[str, str] = {
+    "React.js": "React",
+    "Express.js": "Express",
+    "Vue.js": "Vue",
+    "GenAI": "Generative AI",
+    "Gen-AI": "Generative AI",
+    "LLM": "LLMs",
+    "LLMs": "LLMs",
+    "REST API": "RESTful APIs",
+    "HTML5": "HTML",
+    "CSS3": "CSS",
+    "Tailwind": "Tailwind CSS",
+    "Golang": "Go",
+    "Amazon Web Services": "AWS",
+    "Google Cloud": "GCP",
+    "Natural Language Processing": "NLP",
+    "SCSS": "Sass",
+}
+
+_SKILL_ALIASES_LOWER: Dict[str, str] = {k.lower(): v for k, v in SKILL_ALIASES.items()}
+
+
+def normalize_skill(skill: str) -> str:
+    """Map a skill synonym to its canonical name if an alias exists."""
+    clean = skill.strip()
+    return _SKILL_ALIASES_LOWER.get(clean.lower(), clean)
 
 # Common educational degree regex patterns
 DEGREE_PATTERNS = [
@@ -106,11 +134,11 @@ class NLPService:
         return patterns
 
     def extract_skills(self, text: str) -> List[str]:
-        """Extracts technical skills by matching against the compiled taxonomy."""
-        detected = set()
+        """Extracts technical skills and normalizes aliases to canonical names."""
+        detected: Set[str] = set()
         for pattern, skill_name in self._compiled_skill_patterns:
             if pattern.search(text):
-                detected.add(skill_name)
+                detected.add(normalize_skill(skill_name))
         return sorted(list(detected))
 
     def extract_education(self, text: str) -> List[str]:

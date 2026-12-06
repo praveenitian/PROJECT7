@@ -9,6 +9,7 @@ dotenv.config();
 const connectDB = require('./config/db');
 const authRoutes = require('./routes/authRoutes');
 const resumeRoutes = require('./routes/resumeRoutes');
+const analysisRoutes = require('./routes/analysisRoutes');
 const { notFound, errorHandler } = require('./middlewares/errorMiddleware');
 
 // Initialize Express app
@@ -38,6 +39,7 @@ app.get('/health', (req, res) => {
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/resumes', resumeRoutes);
+app.use('/api/analysis', analysisRoutes);
 
 // Error Handling Middlewares
 app.use(notFound);
