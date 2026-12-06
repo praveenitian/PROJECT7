@@ -18,3 +18,7 @@ env/
 # Uploads
 uploads/
 backend-services/node-gateway/uploads/
+
+# Build outputs
+dist/
+.env.*.local

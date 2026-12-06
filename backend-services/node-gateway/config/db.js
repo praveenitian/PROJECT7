@@ -5,7 +5,7 @@ const mongoose = require('mongoose');
  */
 const connectDB = async () => {
   try {
-    let mongoUri = process.env.MONGODB_URI;
+    let mongoUri = process.env.MONGODB_URI || process.env.MONGO_URI;
 
     if (!mongoUri) {
       console.warn('Warning: MONGODB_URI is not defined in environment variables. Defaulting to local MongoDB.');
