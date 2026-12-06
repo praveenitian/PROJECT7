@@ -1,6 +1,7 @@
 const axios = require('axios');
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
+const GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 /**
@@ -36,13 +37,13 @@ const cleanAndParseJson = (rawText) => {
 };
 
 /**
- * Shared helper to call Gemini generateContent with JSON response mode and 503/429 retry.
+ * Shared helper to call Gemini generateContent with JSON response mode,
+ * retry on 503/429, and automatic fallback to GEMINI_FALLBACK_MODEL on timeout/503.
  * @param {{ systemInstruction: string, userPrompt: string, temperature?: number }} params
  * @returns {Promise<object>}
  */
 const callGeminiJson = async ({ systemInstruction, userPrompt, temperature = 0.3 }) => {
   const apiKey = getGeminiApiKey();
-  const endpoint = `${GEMINI_API_BASE}/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
 
   const payload = {
     systemInstruction: {
@@ -57,34 +58,60 @@ const callGeminiJson = async ({ systemInstruction, userPrompt, temperature = 0.3
     generationConfig: {
       responseMimeType: 'application/json',
       temperature,
+      maxOutputTokens: 8192,
     },
   };
 
-  let response;
-  const maxAttempts = 3;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      response = await axios.post(endpoint, payload, {
-        timeout: 60000,
-        headers: { 'Content-Type': 'application/json' },
-      });
-      break;
-    } catch (reqErr) {
-      const reqStatus = reqErr.response?.status;
-      if ((reqStatus === 503 || reqStatus === 429) && attempt < maxAttempts) {
-        const delayMs = attempt * 1500;
-        console.warn(
-          `[geminiService] ${GEMINI_MODEL} returned ${reqStatus} (attempt ${attempt}/${maxAttempts}). Retrying in ${delayMs}ms...`
-        );
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-        continue;
+  const modelsToTry =
+    GEMINI_MODEL === GEMINI_FALLBACK_MODEL
+      ? [GEMINI_MODEL]
+      : [GEMINI_MODEL, GEMINI_FALLBACK_MODEL];
+
+  let lastError;
+  for (const modelName of modelsToTry) {
+    const endpoint = `${GEMINI_API_BASE}/${modelName}:generateContent?key=${apiKey}`;
+    const maxAttempts = modelName === GEMINI_MODEL ? 2 : 1;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await axios.post(endpoint, payload, {
+          timeout: modelName === GEMINI_MODEL ? 45000 : 60000,
+          headers: { 'Content-Type': 'application/json' },
+        });
+        const rawText =
+          response.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        return cleanAndParseJson(rawText);
+      } catch (reqErr) {
+        lastError = reqErr;
+        const reqStatus = reqErr.response?.status;
+        const isTimeout =
+          reqErr.code === 'ECONNABORTED' ||
+          reqErr.message?.toLowerCase().includes('timeout');
+        const isParseErr = reqErr instanceof SyntaxError;
+        const isTransient = reqStatus === 503 || reqStatus === 429 || isTimeout || isParseErr;
+
+        if (isTransient && attempt < maxAttempts) {
+          const delayMs = 1500;
+          console.warn(
+            `[geminiService] ${modelName} failed (${reqStatus || reqErr.code || 'timeout'}). Retrying in ${delayMs}ms...`
+          );
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          continue;
+        }
+
+        if (isTransient && modelName !== GEMINI_FALLBACK_MODEL) {
+          console.warn(
+            `[geminiService] ${modelName} unavailable/timed out. Falling back to ${GEMINI_FALLBACK_MODEL}...`
+          );
+          break;
+        }
+
+        throw reqErr;
       }
-      throw reqErr;
     }
   }
 
-  const rawText = response.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  return cleanAndParseJson(rawText);
+  throw lastError;
 };
 
 /**
