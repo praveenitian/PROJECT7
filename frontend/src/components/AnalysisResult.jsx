@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   PieChart,
   Pie,
@@ -30,6 +30,7 @@ import {
 import toast from 'react-hot-toast';
 import { useTheme } from '../context/ThemeContext';
 import { formatDate, getScoreTheme } from '../utils/formatters';
+import AtsResumeBuilder from './AtsResumeBuilder';
 
 const ScoreDonut = ({ title, subtitle, score, isDark }) => {
   const theme = getScoreTheme(score, isDark);
@@ -91,6 +92,11 @@ const AnalysisResult = ({ analysis, onNewAnalysis }) => {
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [entitiesOpen, setEntitiesOpen] = useState(false);
   const [openBehavioral, setOpenBehavioral] = useState({});
+  const [atsResume, setAtsResume] = useState(analysis?.atsResume || null);
+
+  useEffect(() => {
+    setAtsResume(analysis?.atsResume || null);
+  }, [analysis?.id, analysis?.atsResume]);
 
   if (!analysis) return null;
 
@@ -425,6 +431,18 @@ const AnalysisResult = ({ analysis, onNewAnalysis }) => {
             <MessageSquare className="w-4 h-4" />
             Interview Preparation
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('ats-resume')}
+            className={`inline-flex items-center gap-2 py-3.5 text-sm border-b-2 -mb-px transition-colors cursor-pointer ${
+              activeTab === 'ats-resume'
+                ? 'border-zinc-900 text-zinc-900 dark:border-zinc-100 dark:text-zinc-100 font-semibold'
+                : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 font-medium'
+            }`}
+          >
+            <FileText className="w-4 h-4" />
+            ATS Resume
+          </button>
         </div>
 
         {/* Tab Body */}
@@ -712,6 +730,15 @@ const AnalysisResult = ({ analysis, onNewAnalysis }) => {
                 )}
               </div>
             </div>
+          )}
+
+          {/* TAB 4: ATS Resume Builder */}
+          {activeTab === 'ats-resume' && (
+            <AtsResumeBuilder
+              analysisId={analysis.id}
+              initialAtsResume={atsResume}
+              onAtsResumeUpdated={setAtsResume}
+            />
           )}
         </div>
       </div>

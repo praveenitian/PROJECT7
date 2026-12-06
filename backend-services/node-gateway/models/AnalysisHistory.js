@@ -49,6 +49,10 @@ const analysisHistorySchema = new mongoose.Schema(
         default: {},
       },
     },
+    atsResume: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     analyzedAt: {
       type: Date,
       default: Date.now,

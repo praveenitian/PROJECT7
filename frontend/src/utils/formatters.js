@@ -104,6 +104,7 @@ export const normalizeAnalysis = (raw) => {
         behavioralQuestions: [],
       },
     },
+    atsResume: raw.atsResume || null,
     analyzedAt: raw.analyzedAt,
   };
 };

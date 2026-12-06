@@ -20,6 +20,74 @@ const getGeminiApiKey = () => {
 };
 
 /**
+ * Strip accidental markdown code fences and parse JSON returned by Gemini.
+ * @param {string} rawText
+ * @returns {object}
+ */
+const cleanAndParseJson = (rawText) => {
+  if (!rawText || typeof rawText !== 'string') {
+    throw new Error('Empty response from Gemini API.');
+  }
+  let cleaned = rawText.trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
+  return JSON.parse(cleaned);
+};
+
+/**
+ * Shared helper to call Gemini generateContent with JSON response mode and 503/429 retry.
+ * @param {{ systemInstruction: string, userPrompt: string, temperature?: number }} params
+ * @returns {Promise<object>}
+ */
+const callGeminiJson = async ({ systemInstruction, userPrompt, temperature = 0.3 }) => {
+  const apiKey = getGeminiApiKey();
+  const endpoint = `${GEMINI_API_BASE}/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+
+  const payload = {
+    systemInstruction: {
+      parts: [{ text: systemInstruction }],
+    },
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: userPrompt }],
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature,
+    },
+  };
+
+  let response;
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      response = await axios.post(endpoint, payload, {
+        timeout: 60000,
+        headers: { 'Content-Type': 'application/json' },
+      });
+      break;
+    } catch (reqErr) {
+      const reqStatus = reqErr.response?.status;
+      if ((reqStatus === 503 || reqStatus === 429) && attempt < maxAttempts) {
+        const delayMs = attempt * 1500;
+        console.warn(
+          `[geminiService] ${GEMINI_MODEL} returned ${reqStatus} (attempt ${attempt}/${maxAttempts}). Retrying in ${delayMs}ms...`
+        );
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw reqErr;
+    }
+  }
+
+  const rawText = response.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  return cleanAndParseJson(rawText);
+};
+
+/**
  * Build a safe fallback structure if Gemini API fails, hits rate limits, or returns malformed JSON.
  * @param {string[]} missingSkills
  * @param {string} reason
@@ -70,57 +138,8 @@ const buildFallbackInsights = (
 });
 
 /**
- * Strip accidental markdown code fences and safely parse JSON returned by Gemini.
- * @param {string} rawText
- * @returns {object}
- */
-const parseGeminiJson = (rawText) => {
-  if (!rawText || typeof rawText !== 'string') {
-    throw new Error('Empty response from Gemini API.');
-  }
-
-  let cleaned = rawText.trim();
-  if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-  }
-
-  const parsed = JSON.parse(cleaned);
-
-  return {
-    improvedResume: {
-      summary: parsed?.improvedResume?.summary || '',
-      bulletPointRewrites: Array.isArray(parsed?.improvedResume?.bulletPointRewrites)
-        ? parsed.improvedResume.bulletPointRewrites
-        : [],
-      formattingTips: Array.isArray(parsed?.improvedResume?.formattingTips)
-        ? parsed.improvedResume.formattingTips
-        : [],
-    },
-    learningRoadmap: Array.isArray(parsed?.learningRoadmap)
-      ? parsed.learningRoadmap
-      : [],
-    interviewPrep: {
-      technicalQuestions: Array.isArray(parsed?.interviewPrep?.technicalQuestions)
-        ? parsed.interviewPrep.technicalQuestions
-        : [],
-      behavioralQuestions: Array.isArray(parsed?.interviewPrep?.behavioralQuestions)
-        ? parsed.interviewPrep.behavioralQuestions
-        : [],
-    },
-  };
-};
-
-/**
  * Generate structured career insights, resume rewrite suggestions, learning roadmap,
- * and interview preparation questions using Google Gemini API (`gemini-4-hydrogen`).
- *
- * @param {object} params
- * @param {string} params.resumeText
- * @param {string} params.jdText
- * @param {number} params.matchScore
- * @param {string[]} params.missingSkills
- * @param {object} params.extractedEntities
- * @returns {Promise<object>}
+ * and interview preparation questions using Google Gemini API.
  */
 const generateCareerInsights = async ({
   resumeText,
@@ -196,51 +215,29 @@ Strict Constraints:
 - Provide 4 to 5 technicalQuestions and 3 behavioralQuestions.`;
 
   try {
-    const apiKey = getGeminiApiKey();
-    const endpoint = `${GEMINI_API_BASE}/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
-
-    const payload = {
-      systemInstruction: {
-        parts: [{ text: systemInstruction }],
+    const parsed = await callGeminiJson({ systemInstruction, userPrompt, temperature: 0.3 });
+    return {
+      improvedResume: {
+        summary: parsed?.improvedResume?.summary || '',
+        bulletPointRewrites: Array.isArray(parsed?.improvedResume?.bulletPointRewrites)
+          ? parsed.improvedResume.bulletPointRewrites
+          : [],
+        formattingTips: Array.isArray(parsed?.improvedResume?.formattingTips)
+          ? parsed.improvedResume.formattingTips
+          : [],
       },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: userPrompt }],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.3,
+      learningRoadmap: Array.isArray(parsed?.learningRoadmap)
+        ? parsed.learningRoadmap
+        : [],
+      interviewPrep: {
+        technicalQuestions: Array.isArray(parsed?.interviewPrep?.technicalQuestions)
+          ? parsed.interviewPrep.technicalQuestions
+          : [],
+        behavioralQuestions: Array.isArray(parsed?.interviewPrep?.behavioralQuestions)
+          ? parsed.interviewPrep.behavioralQuestions
+          : [],
       },
     };
-
-    let response;
-    const maxAttempts = 3;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        response = await axios.post(endpoint, payload, {
-          timeout: 60000,
-          headers: { 'Content-Type': 'application/json' },
-        });
-        break;
-      } catch (reqErr) {
-        const reqStatus = reqErr.response?.status;
-        if ((reqStatus === 503 || reqStatus === 429) && attempt < maxAttempts) {
-          const delayMs = attempt * 1500;
-          console.warn(
-            `[geminiService] ${GEMINI_MODEL} returned ${reqStatus} (attempt ${attempt}/${maxAttempts}). Retrying in ${delayMs}ms...`
-          );
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-          continue;
-        }
-        throw reqErr;
-      }
-    }
-
-    const rawText =
-      response.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    return parseGeminiJson(rawText);
   } catch (error) {
     const status = error.response?.status || error.status || error.statusCode;
     const apiErrorMsg = error.response?.data
@@ -271,6 +268,118 @@ Strict Constraints:
   }
 };
 
+/**
+ * Generate a strictly grounded, single-column ATS-friendly resume JSON from the user's
+ * actual uploaded resume and tailored to their target Job Description.
+ */
+const generateAtsFriendlyResume = async ({
+  resumeText,
+  jdText,
+  matchedSkills = [],
+  missingSkills = [],
+}) => {
+  const systemInstruction = `You are a Principal Technical Resume Writer and ATS Formatting Specialist.
+CRITICAL ANTI-HALLUCINATION RULE:
+Use ONLY factual information present in the candidate's uploaded resume text (name, contact details, links, education, CGPA/grades, dates, companies, job titles, projects, certifications, achievements).
+NEVER invent fake jobs, fake degrees, fake companies, fake metrics/numbers, or fake skills the candidate does not possess.
+Rewrite existing bullet points using strong action verbs and crisp ATS-friendly phrasing aligned with the target Job Description terminology where truthful.
+Omit empty sections gracefully by returning empty strings or empty arrays.
+Respond strictly with valid JSON matching the exact schema.`;
+
+  const userPrompt = `Reformat and optimize the candidate's uploaded resume into a clean, single-column ATS-parseable JSON structure tailored to the target Job Description.
+
+### Candidate's Uploaded Resume Text (SOURCE OF TRUTH):
+"""
+${resumeText.slice(0, 14000)}
+"""
+
+### Target Job Description (FOR TERMINOLOGY & ALIGNMENT ONLY):
+"""
+${jdText.slice(0, 6000)}
+"""
+
+### Verified Matched Skills: ${JSON.stringify(matchedSkills)}
+### Missing Skills (DO NOT fabricate these into the resume): ${JSON.stringify(missingSkills)}
+
+### Required JSON Output Schema:
+{
+  "personalInfo": {
+    "fullName": "",
+    "email": "",
+    "phone": "",
+    "location": "",
+    "linkedin": "",
+    "github": "",
+    "portfolio": ""
+  },
+  "summary": "2-3 line crisp, role-aligned professional summary grounded strictly in the candidate's real experience",
+  "skills": [
+    { "category": "e.g., Languages", "items": ["..."] }
+  ],
+  "experience": [
+    {
+      "role": "",
+      "company": "",
+      "location": "",
+      "duration": "",
+      "bullets": ["..."]
+    }
+  ],
+  "projects": [
+    {
+      "name": "",
+      "techStack": "",
+      "duration": "",
+      "bullets": ["..."]
+    }
+  ],
+  "education": [
+    {
+      "degree": "",
+      "institution": "",
+      "duration": "",
+      "score": ""
+    }
+  ],
+  "certifications": ["..."],
+  "achievements": ["..."]
+}`;
+
+  try {
+    const parsed = await callGeminiJson({ systemInstruction, userPrompt, temperature: 0.2 });
+
+    return {
+      personalInfo: {
+        fullName: parsed?.personalInfo?.fullName || '',
+        email: parsed?.personalInfo?.email || '',
+        phone: parsed?.personalInfo?.phone || '',
+        location: parsed?.personalInfo?.location || '',
+        linkedin: parsed?.personalInfo?.linkedin || '',
+        github: parsed?.personalInfo?.github || '',
+        portfolio: parsed?.personalInfo?.portfolio || '',
+      },
+      summary: parsed?.summary || '',
+      skills: Array.isArray(parsed?.skills) ? parsed.skills : [],
+      experience: Array.isArray(parsed?.experience) ? parsed.experience : [],
+      projects: Array.isArray(parsed?.projects) ? parsed.projects : [],
+      education: Array.isArray(parsed?.education) ? parsed.education : [],
+      certifications: Array.isArray(parsed?.certifications) ? parsed.certifications : [],
+      achievements: Array.isArray(parsed?.achievements) ? parsed.achievements : [],
+    };
+  } catch (error) {
+    const status = error.response?.status || error.status || error.statusCode;
+    const apiErrorMsg = error.response?.data
+      ? JSON.stringify(error.response.data)
+      : error?.message || String(error);
+    console.error('Gemini ATS Resume Error:', apiErrorMsg, status ? `(status: ${status})` : '');
+
+    const err = new Error('Failed to generate ATS-friendly resume. Please try again.');
+    err.statusCode = status === 429 || status === 503 ? 503 : 502;
+    throw err;
+  }
+};
+
 module.exports = {
   generateCareerInsights,
+  generateAtsFriendlyResume,
 };

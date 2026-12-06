@@ -16,6 +16,10 @@ const resumeSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    rawText: {
+      type: String,
+      default: '',
+    },
     parsedEntities: {
       type: mongoose.Schema.Types.Mixed,
       default: {},

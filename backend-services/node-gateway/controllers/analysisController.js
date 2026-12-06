@@ -1,9 +1,14 @@
+const fs = require('fs');
+const path = require('path');
 const mongoose = require('mongoose');
 const Resume = require('../models/Resume');
 const AnalysisHistory = require('../models/AnalysisHistory');
 const { extractTextFromFile, cleanupFile } = require('../services/fileParserService');
 const { analyzeResumeWithML } = require('../services/pythonMlService');
-const { generateCareerInsights } = require('../services/geminiService');
+const {
+  generateCareerInsights,
+  generateAtsFriendlyResume,
+} = require('../services/geminiService');
 
 /**
  * @desc    Analyze an uploaded resume against a job description using Python ML + Gemini AI
@@ -49,6 +54,7 @@ const analyzeResume = async (req, res, next) => {
         {
           fileUrl,
           fileName: req.file.originalname,
+          rawText: resumeText,
           parsedEntities: mlResult.extracted_entities,
           uploadedAt: new Date(),
         },
@@ -61,6 +67,7 @@ const analyzeResume = async (req, res, next) => {
         userId,
         fileUrl,
         fileName: req.file.originalname,
+        rawText: resumeText,
         parsedEntities: mlResult.extracted_entities,
         uploadedAt: new Date(),
       });
@@ -104,6 +111,7 @@ const analyzeResume = async (req, res, next) => {
         jdSkills: mlResult.jd_skills,
         missingSkills: analysisRecord.missingSkills,
         generativeInsights: analysisRecord.generativeInsights,
+        atsResume: analysisRecord.atsResume || null,
         analyzedAt: analysisRecord.analyzedAt,
       },
     });
@@ -181,8 +189,97 @@ const getAnalysisById = async (req, res, next) => {
   }
 };
 
+/**
+ * @desc    Generate (or return cached) ATS-friendly single-column resume JSON for an analysis
+ * @route   POST /api/analysis/:id/ats-resume
+ * @access  Private (JWT required)
+ */
+const generateAtsResume = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user?.userId;
+    const regenerate = req.body?.regenerate === true;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid analysis ID format.',
+      });
+    }
+
+    const analysis = await AnalysisHistory.findOne({ _id: id, userId }).populate(
+      'resumeId'
+    );
+
+    if (!analysis) {
+      return res.status(404).json({
+        success: false,
+        message: 'Analysis report not found.',
+      });
+    }
+
+    // Return cached ATS resume unless explicit regeneration is requested
+    if (analysis.atsResume && !regenerate) {
+      return res.status(200).json({
+        success: true,
+        cached: true,
+        atsResume: analysis.atsResume,
+      });
+    }
+
+    let resumeText = analysis.resumeId?.rawText?.trim() || '';
+
+    // Fallback: try reading local file if rawText wasn't stored on an older record
+    if (!resumeText && analysis.resumeId?.fileUrl) {
+      const localPath = path.join(
+        __dirname,
+        '..',
+        analysis.resumeId.fileUrl.replace(/^\/+/, '')
+      );
+      if (fs.existsSync(localPath)) {
+        resumeText = await extractTextFromFile(
+          localPath,
+          analysis.resumeId.fileName
+        );
+        analysis.resumeId.rawText = resumeText;
+        await analysis.resumeId.save();
+      }
+    }
+
+    if (!resumeText) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Original resume text is unavailable for this older analysis. Please upload your resume again to generate an ATS Resume.',
+      });
+    }
+
+    const atsResume = await generateAtsFriendlyResume({
+      resumeText,
+      jdText: analysis.jobDescription,
+      matchedSkills: analysis.resumeId?.parsedEntities?.resume_skills || [],
+      missingSkills: analysis.missingSkills || [],
+    });
+
+    analysis.atsResume = atsResume;
+    await analysis.save();
+
+    return res.status(200).json({
+      success: true,
+      cached: false,
+      atsResume,
+    });
+  } catch (error) {
+    if (error.statusCode) {
+      res.status(error.statusCode);
+    }
+    next(error);
+  }
+};
+
 module.exports = {
   analyzeResume,
   getAnalysisHistory,
   getAnalysisById,
+  generateAtsResume,
 };
